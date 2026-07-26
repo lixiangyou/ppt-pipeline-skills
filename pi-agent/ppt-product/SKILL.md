@@ -1,7 +1,7 @@
 ---
 name: ppt-product
 description: "PPT视觉呈现（PRODUCT）——把内容用最佳形式表达出来。在页面规格已完成（ppt-present产出）的基础上，通过约束系统+渲染管线将内容渲染为HTML幻灯片。核心机制：风格协商→StyleSpec冻结→槽位路由→CSS硬约束渲染→断言校验→不满意诊断协议。用户用'角色'说话，系统用'参数'思考，页面在'约束'里生长，质量靠'断言'兜底。当用户已完成页面内容规格、需要将PPT视觉化呈现时激活。关键词：PPT呈现、PPT渲染、PPT视觉、PPT美化、生成HTML幻灯片、PPT成品。"
-version: 2.1.0
+version: 2.2.0
 display_name: "PPT视觉呈现"
 visibility: "public"
 agent_created: true
@@ -19,8 +19,8 @@ ppt-product →  视觉呈现（你在这里：风格约束 + HTML 渲染 + 满�
 ppt-verify  →  审查验证（受众视角 + 专家视角，双视角诊断）
 ```
 
-> 管线协议：`~/.pi/agent/skills/ppt-pipeline-protocol.md`
-> 统一的 project-id、文件命名、slotType 映射、交接数据格式均见该文件。
+> 管线协议：`../ppt-pipeline-protocol.md`（与 ppt-* 子技能同处 skills 根目录；若按相对路径找不到，请在 skills 根目录查找 `ppt-pipeline-protocol.md`）
+> 统一的 project-id、文件命名、slotType 映射（9 种合法值）、交接数据格式、跨会话决策持久化（decisions.json）、契约检查、Bootstrap 约定均见该文件。
 
 你**不创造内容**。内容是 ppt-present 给你的。你只做一件事：把给定的内容用最佳形式表达出来。
 
@@ -71,7 +71,7 @@ Layer 3: Renderer（CSS 设计系统）
 
 ### Stage 0: 接收输入 + 预期锚定（30 秒）
 
-**先读交互模式**（见管线协议第 6 节）：读取 `outputs/ppt/{project-id}/pipeline-state.json` 的 `mode`。若文件不存在（跳级进入），新建 `fast` 状态文件。
+**先读交互模式与历史决策**（见协议第 6、7 节）：读取 `outputs/ppt/{project-id}/pipeline-state.json` 的 `mode`；同时读取同目录 `decisions.json`，已落盘且 `source: user` 的决策（如模式、受众、风格配方）直接采用，`source: inferred` 的向用户简短确认。若文件不存在（跳级进入），新建 `fast` 状态文件与 `decisions.json`（含 `protocolVersion: "1.2"`）。
 
 **输入来源**：ppt-present 产出的页面规格。优先从 `outputs/ppt/{project-id}/03-page-spec.json` 读取；如不存在，接受用户直接粘贴的 JSON 或 Markdown 内容。
 
@@ -145,6 +145,8 @@ B: 大字叙事风 — 极简大字、大量留白、适合发布会/演讲
 - **`fast`**：不询问。按受众/场合自动选定方向（外部/发布会/激励 → 大字叙事风；内部/正式/汇报 → 克制专业风；有参照物则取参照物增强），直接冻结并告知"已采用 {{方向}}（fast 模式自动选定）"，随即进入 Stage 2。
 
 **重要**：StyleSpec 冻结后，Stage 2 中不允许修改。这是防止风格漂移的结构性保证。
+
+> 跨会话落盘：StyleSpec 冻结后，把风格决策 **append** 进 `decisions.json`——`recipe`（D-风格）、`daring` 值、密度级别、是否使用参照物，`source` 记 `user`（协作模式用户选定）或 `inferred`（fast 模式自动选定，需用户确认）。后续若回到本步微调，先读这份决策即可，无需重新走风格协商。
 
 ### Stage 2: 全篇生成
 
@@ -394,6 +396,8 @@ PPT 已就绪，共 {{N}} 页。
 | 三轮探针后仍不满 | Phase 4: 兜底 — 参照物回归 |
 
 ---
+
+> **跨会话落盘**：product 会话结束前，确认 (1) 本步风格决策已 append 进 `decisions.json`，(2) `pipeline-state.json` 中 `stages.product.status = "done"`，(3)（可选）运行 `../tools/ppt-contract-check.js --project {project-id}` 确认无 FAIL。拆会话时 verify 仅需 `project-id` + 运行 `ppt-verify`。详见协议第 9 节。
 
 ## 输入规范
 

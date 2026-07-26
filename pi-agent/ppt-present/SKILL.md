@@ -1,6 +1,6 @@
 ---
 name: ppt-present
-version: 1.1.0
+version: 1.2.0
 display_name: "PPT内容呈现"
 description: "PPT内容呈现（PRESENT）——确定每页具体说什么。在分镜脚本已完成（ppt-weave产出）的基础上，将抽象的分镜描述精炼为可执行的页面内容规格（五层模型：数据/文本/视觉/层级/证据），通过三轮收敛确保内容准确。核心解决'分镜脚本到PPT生成之间的内容颗粒度断裂'问题——不是'用柱状图'而是'6年趋势柱状图、2024高亮、Y轴从0开始、每柱标数值'。产出结构化页面规格JSON，可直接驱动ppt-product进行视觉渲染。与ppt-anchor（锚定）、ppt-weave（编织）、ppt-product（视觉呈现）形成四阶段流水线：锚定→编织→呈现→视觉产品。本skill不涉及视觉设计（配色/字体/版式），视觉设计由ppt-product负责。当用户说'PPT内容怎么填充''PPT页面规格''PPT细节怎么定''呈现PPT''完善PPT内容'时触发。"
 agent_created: true
@@ -28,8 +28,8 @@ Phase 4: ppt-product (视觉产品) → HTML PPT   [100%具体]
 Phase 5: ppt-verify  (审查验证) → 双视角审查报告
 ```
 
-> 管线协议：`~/.pi/agent/skills/ppt-pipeline-protocol.md`
-> 统一的 project-id、文件命名、slotType 映射、交接数据格式均见该文件。
+> 管线协议：`../ppt-pipeline-protocol.md`（与 ppt-* 子技能同处 skills 根目录；若按相对路径找不到，请在 skills 根目录查找 `ppt-pipeline-protocol.md`）
+> 统一的 project-id、文件命名、slotType 映射（9 种合法值）、交接数据格式、跨会话决策持久化（decisions.json）、契约检查、Bootstrap 约定均见该文件。
 
 WEAVE产出的是"导演分镜本"——"第5页是数据页，讲市场规模"。PRESENT产出的是"摄影脚本"——"第5页：6年市场规模柱状图，2024年数据点用强调色高亮，Y轴从0到2000亿，左侧3条要点各≤15字，底部标注艾瑞咨询数据源"。生成模型拿到摄影脚本能忠实执行；拿到分镜本只能猜测——这就是从"80分脚本"到"及格PPT"的断层根源。
 
@@ -64,15 +64,15 @@ Module 1: 内容精炼 (Content Enrichment)
 
 ### Step 0: 输入解析
 
-**先读交互模式**（见管线协议第 6 节）：
+**先读交互模式与历史决策**（见协议第 6、7 节）：
 
 1. 检查工作目录下是否存在 `outputs/ppt/*/pipeline-state.json`
-2. 若存在 → 读取 `mode`（`fast` / `collaborative`）
-3. 若**不存在**（跳级进入）→ 新建 `fast` 状态的 `pipeline-state.json` 并生成 project-id
+2. 若存在 → 读取 `mode`（`fast` / `collaborative`）；同时读取同目录 `decisions.json`，已落盘且 `source: user` 的决策（如模式、受众、核心主张、各页 slotType）直接采用、不再重问，`source: inferred` 的向用户简短确认
+3. 若**不存在**（跳级进入）→ 新建 `fast` 状态的 `pipeline-state.json` 并生成 project-id；同时新建 `decisions.json`（含 `protocolVersion: "1.2"`）
 
 **检查前置输入**：
 
-1. 检查工作目录下是否存在 `outputs/ppt-storyboard-*.md`（ppt-weave的产出）
+1. 检查工作目录下是否存在 `outputs/ppt/*/02-storyboard.md`（ppt-weave的产出）
 2. 如果存在，读取分镜脚本，提取：
    - 基本信息：受众、目的、核心主张、时长/页数
    - SCQA框架：背景、冲突、问题、答案
@@ -172,7 +172,7 @@ Module 1: 内容精炼 (Content Enrichment)
 3. 汇总所有`[待补]`项，一次性请用户补充
 4. 汇总所有`[搜索]`项，提醒用户确认数据准确性
 
-**输出**：完整的页面内容规格文档（所有页面的五层规格），保存为 `outputs/ppt-content-spec-[主题].md`。
+**输出**：完整的页面内容规格（所有页面的五层规格）。最终以结构化 JSON 保存（见下方「输出格式」），路径 `outputs/ppt/{project-id}/03-page-spec.json`。
 
 ---
 
@@ -183,6 +183,8 @@ Module 1: 内容精炼 (Content Enrichment)
 **闸门（按 mode）**：在保存 JSON 前——
 - `collaborative`：输出 `⏸ GATE`（展示各页规格要点 + 待用户确认的 `[搜索]/[待补]` 项清单），**STOP**，等「继续」后再保存并放行。
 - `fast`：直接保存并放行。
+
+> **跨会话落盘**：用户采纳/拒绝的修改方向、各页最终 slotType 确认，都 **append** 进 `decisions.json`（`source` 记 `user` / `inferred`）。会话结束前确认 `pipeline-state.json` 中 `stages.present.status = "done"`，并（可选）运行 `../tools/ppt-contract-check.js --project {project-id}` 确认无 FAIL（重点检查 03 的 slotType 全合法、meta.projectId 一致）。拆会话时下一会话仅需 `project-id` + 运行 `ppt-product`。详见协议第 9 节。
 
 **输出格式**：`outputs/ppt/{project-id}/03-page-spec.json`
 （project-id 从分镜脚本的 `基本信息和 project-id` 字段获取，或自行生成）
@@ -263,7 +265,7 @@ Module 1: 内容精炼 (Content Enrichment)
 }
 ```
 
-**slotType 必须是以下之一**：`cover`, `chapter`, `argument`, `data`, `comparison`, `flow`, `closing`
+**slotType 必须是以下之一（9 种合法值）**：`cover`, `chapter`, `argument`, `data`, `comparison`, `flow`, `closing`, `statement`, `narrative`
 
 **内容精炼后的质量检查**（仅检查内容维度，视觉维度由 ppt-product 负责）：
 

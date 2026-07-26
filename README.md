@@ -1,34 +1,114 @@
-# PPT 生成 Skill 管线（双版本）
+# ppt-pipeline-skills
 
-本仓库保存同一套「PPT 生成」Skill 管线的两个版本，便于跨环境对比与分发。
+一套用于生成高质量 PPT 的 **五阶段流水线 Skill**，可在 [WorkBuddy](https://www.codebuddy.cn) 与 **pi agent** 两种运行时中使用。
+
+五阶段：
+
+```
+ppt-anchor  → ppt-weave → ppt-present → ppt-product → ppt-verify
+ 锚定目的     编织结构     呈现内容      视觉产品      双视角审查
+```
+
+每个阶段是独立的 Skill，通过 `project-id` 目录下的文件相互交接，不直接依赖对话上下文。
+
+---
 
 ## 目录结构
 
-| 目录 | 说明 |
-|------|------|
-| `workbuddy/` | **基准版**（WorkBuddy 环境，`~/.workbuddy/skills/`）。内容权威，所有迭代以该版本为准。 |
-| `pi-agent/` | **适配版**（pi agent 环境，`~/.pi/agent/skills/`）。内容与基准版逐字节一致，仅把 skill 根路径引用从 `~/.workbuddy/skills` 改为 `~/.pi/agent/skills`，以适配不同运行环境。 |
+```
+ppt-pipeline-skills/
+├── README.md
+├── workbuddy/                 # 用于 WorkBuddy 运行时的副本
+│   ├── ppt-pipeline-protocol.md   # 五阶段共享协议（单一事实来源）
+│   ├── ppt-anchor/            # 阶段 1：目的锚定
+│   ├── ppt-weave/             # 阶段 2：分镜编织
+│   ├── ppt-present/           # 阶段 3：内容呈现
+│   ├── ppt-product/           # 阶段 4：视觉产品（HTML 幻灯片）
+│   ├── ppt-verify/            # 阶段 5：双视角审查
+│   └── tools/
+│       └── ppt-contract-check.js   # 跨会话交接契约检查脚本
+└── pi-agent/                  # 用于 pi agent 运行时的副本（结构与 workbuddy/ 完全一致）
+    └── ...（同上）
+```
 
-> 两个目录的唯一差异就是 skill 根路径字符串；`vendor/` 离线导出库（html2canvas / pptxgen）均逐字节一致。
+两个副本内容完全一致：所有协议引用都使用相对路径 `../ppt-pipeline-protocol.md`，
+因此同一份源码可同时部署到 WorkBuddy（`~/.workbuddy/skills/`）与 pi agent（其 skills 根目录），
+无需为不同运行时维护两份差异。
 
-## 子 Skill 与管线协议
+---
 
-- `ppt-pipeline-protocol.md` —— 管线协议（含第 6 节「交互模式协议」：pipeline-state / fast·collaborative / ⏸ GATE）
-- `ppt-anchor/` —— 目的锚定（v1.2.0）
-- `ppt-weave/` —— 逻辑/叙事编织（v1.1.0）
-- `ppt-present/` —— 页面内容呈现（v1.1.0）
-- `ppt-product/` —— 视觉渲染（v2.1.0，含输入校验、9 种 slotType、8 项断言、导出工具栏、vendor 离线库）
-- `ppt-verify/` —— 审查验证（v1.0.0，含 review-feedback.json 结构化反馈 + 8 种 fixInstruction）
+## 协议（单一事实来源）
 
-## 版本演进要点
+所有约定集中在 `ppt-pipeline-protocol.md`：
 
-- `ppt-pipeline-protocol.md`：v1.0 → v1.1，新增第 6 节交互模式协议 + 修订记录
-- `ppt-anchor`：1.1 → 1.2，输出路径改为 `project-id` 格式，添加管线协议引用，补充 Step 0 状态机与 GATE
-- `ppt-weave`：1.0 → 1.1，分镜表增 `slotType` 列，内容类型 → slotType 映射，`project-id` 输出
-- `ppt-present`：1.1，上下游路径改用 `project-id`
-- `ppt-product`：2.0 → 2.1，输入验证（project-id / slotType 合法性），`index.html` 嵌入导出工具栏
-- `ppt-verify`：1.0，新增 `review-feedback.json` 结构化反馈 + 8 种 fixInstruction
+- **Project ID**：`ppt-{主题关键词}-{YYYYMMDD}`，贯穿全管线
+- **文件命名**：`outputs/ppt/{project-id}/` 下的 `01-north-star.md` / `02-storyboard.md` / `03-page-spec.json` / `index.html` / `review-feedback.json`
+- **slotType 9 种合法值**：`cover` / `chapter` / `argument` / `data` / `comparison` / `flow` / `closing` / `statement` / `narrative`
+- **交互模式**：`fast`（一通到底）/ `collaborative`（逐段确认），由 `pipeline-state.json` 的 `mode` 驱动，全管线联动
+- **⏸ GATE 闸门契约**：`collaborative` 模式每阶段产出后停顿，等用户放行
+- **结构化反馈**：`ppt-verify` 产出 `review-feedback.json`，含 8 种 `fixInstruction`，供 `ppt-product` 精准修正
 
-## 产物路径约定
+当前协议版本：**1.2**。
 
-各子 Skill 的输出统一落到相对路径 `outputs/ppt/{project-id}/`，与具体环境无关。
+---
+
+## 跨会话拆分用法（v1.2 新增，省 token）
+
+当希望"每个阶段在独立会话中执行、阶段结束即结束会话、下一阶段新开会话"时，
+阶段之间只通过文件握手，不携带对话历史。为此新增三件机制：
+
+### 1. `decisions.json` — 跨会话决策持久化
+
+每个阶段产生的人类决策（模式、受众、核心主张、结构/叙事选择、风格配方、审查采纳项）
+都 **append** 进 `outputs/ppt/{project-id}/decisions.json`，并保留 `rationale`（为什么）。
+新会话启动时先读它：
+
+- `source: user` 的决策 → 直接采用，不再重问
+- `source: inferred` 的决策 → 向用户简短确认
+- 完全没记录的 → 才进入正常提问
+
+这让拆分会话后重复提问趋近于零，且"为什么"被保留。
+
+### 2. `ppt-contract-check.js` — 契约检查（fail-fast 护栏）
+
+每一步启动前 / 产物写出后运行，拦截不完整、非法或版本错配的交接：
+
+```bash
+node tools/ppt-contract-check.js --project ppt-q3-review-20260722
+node tools/ppt-contract-check.js --scan outputs/ppt     # 校验所有项目
+```
+
+检查项：project-id 格式、protocolVersion、mode、各 `done` 阶段的产物文件存在性、
+全部 slotType 合法性、meta.projectId 一致性。输出 PASS/WARN/FAIL，FAIL 时退出码非 0。
+
+### 3. Bootstrap 约定 — 最小启动提示
+
+每个新会话只需三样东西，无需重贴历史对话：
+
+```
+运行 ppt-{skill}（版本 ≥ 协议 1.2）。
+project-id：{project-id}
+目标：{本步要做什么，一句话}
+请先读 ../ppt-pipeline-protocol.md、outputs/ppt/{project-id}/pipeline-state.json、
+outputs/ppt/{project-id}/decisions.json 与上游产物，按协议执行本步。
+已记录在 decisions.json 中的决策不要再问；仅在缺失或标记为 inferred 时向用户确认。
+```
+
+详见协议第 7 / 8 / 9 节。
+
+---
+
+## 快速开始（WorkBuddy / pi agent 通用）
+
+1. 调用 `ppt-anchor`，它会生成 `project-id` 并写入 `pipeline-state.json` + `decisions.json`
+2. 按模式依次调用 `ppt-weave` → `ppt-present` → `ppt-product` → `ppt-verify`
+3. 每个阶段读取上游产物 + `decisions.json`，写入自己的产物，并更新 `pipeline-state.json`
+4. （可选）每阶段之间运行 `ppt-contract-check.js` 确认交接无 FAIL
+
+单会话一次跑完五阶段（`fast` 模式）依然完全支持，不受影响。
+
+---
+
+## License
+
+仅供内部使用；如需对外分发请先确认各 references 资源的许可。

@@ -73,11 +73,15 @@ outputs/ppt/{project-id}/
 | `故事` / `案例` / `story` | 叙事案例 | `argument` | 降级为论点页（配图版） |
 | `过渡` / `transition` | 情绪/节奏切换 | `chapter` | 降级为章节页 |
 | `目录` / `agenda` | 内容导航 | `argument` | 降级为论点页（列表版） |
+| `论点陈述` / `statement` / `金句` | 一句话主张页 | `statement` | Slot 8: Statement |
+| `叙事` / `narrative` / `案例故事` | 故事/案例叙事页 | `narrative` | Slot 9: Narrative |
 
 **规则**：
+- **合法 slotType 共 9 种（规范全集）**：`cover` / `chapter` / `argument` / `data` / `comparison` / `flow` / `closing` / `statement` / `narrative`。ppt-weave、ppt-present、ppt-product 均以这 9 种为准。
 - ppt-weave 输出时应直接标注 `slotType`（而非仅标注中文"内容类型"）
 - 如果 weave 只标注了中文内容类型，ppt-present 按此表映射
 - 表中未覆盖的类型：默认降级为 `argument`
+- 跨会话交接时，`ppt-contract-check.js` 会校验全部 slotType 是否落在 9 种合法值内，非法值在源头（weave）即被拦截
 
 ---
 
@@ -272,11 +276,12 @@ skill（anchor）**真正停顿，下游 weave / present / product / verify 都"
 
 ### 6.3 共享状态文件：pipeline-state.json
 
-由**第一个被调用的 skill**（通常是 ppt-anchor）创建并维护，贯穿全管线。
+由**第一个被调用的 skill**（通常是 ppt-anchor）创建并维护，贯穿全管线。同一 skill 同时创建 `decisions.json`（见第 7 节），将本步的人类决策落盘，供后续会话读取。
 
 ```json
 {
   "projectId": "ppt-q3-review-20260722",
+  "protocolVersion": "1.2",
   "mode": "fast | collaborative",
   "createdAt": "2026-07-22T10:30:00+08:00",
   "stages": {
@@ -336,13 +341,165 @@ ELSE (fast):
 
 ---
 
-## 7. 使用说明
+## 7. 跨会话决策持久化（decisions.json）
+
+### 7.1 为什么需要它
+
+本管线支持「每个阶段在独立会话中执行、阶段结束即结束会话、下一阶段新开会话」的拆分式用法（见第 9 节），以节省 token。但 LLM 会话之间不共享上下文——若人类在阶段 A 做的决策（如"交互模式选 collaborative""受众是董事会""这一页不要用表格"）只存在于那次对话里，阶段 C 的新会话既读不到，又会**重新提问**或**凭空假设**，反而更费 token、更易偏航。
+
+修复思路：把人类决策从"对话"外置为"文件"。每条决策写入 `outputs/ppt/{project-id}/decisions.json`，后续会话启动时先读它，已决策的不重问、不重议。
+
+### 7.2 文件位置与 schema
+
+```json
+{
+  "projectId": "ppt-q3-review-20260722",
+  "protocolVersion": "1.2",
+  "createdAt": "2026-07-22T10:30:00+08:00",
+  "decisions": [
+    {
+      "id": "D01",
+      "stage": "anchor",
+      "question": "交互模式（fast / collaborative）？",
+      "answer": "collaborative",
+      "rationale": "用户说'重要、给领导、帮我把关'",
+      "decidedAt": "2026-07-22T10:33:00+08:00",
+      "source": "user"
+    },
+    {
+      "id": "D02",
+      "stage": "anchor",
+      "question": "核心主张（一句话）？",
+      "answer": "因为数据泄露每季度损失200万，采用混合云是下季度成本最低的风险规避方案",
+      "rationale": "用户确认北极星卡片",
+      "decidedAt": "2026-07-22T10:40:00+08:00",
+      "source": "user"
+    },
+    {
+      "id": "D07",
+      "stage": "product",
+      "question": "视觉风格配方？",
+      "answer": "克制专业风（consulting）",
+      "rationale": "内部正式汇报，fast 模式自动选定",
+      "decidedAt": "2026-07-22T11:20:00+08:00",
+      "source": "inferred"
+    }
+  ]
+}
+```
+
+字段说明：
+- `id`：决策序号 `D{nn}`，全局递增，避免重复
+- `stage`：做出该决策的技能（anchor/weave/present/product/verify）
+- `question`：当时被问的（或被推断的）问题
+- `answer`：用户给出的答案，或被推断采用的答案
+- `rationale`：为什么这么做（保留"为什么"，不只是"是什么"——这是文件外置最容易丢的部分）
+- `decidedAt`：ISO 时间
+- `source`：`user`（用户明确回答）| `inferred`（模型按信号推断，需用户确认）
+
+### 7.3 写入时机（每个 skill 的责任）
+
+每个 skill 在**做出关键决策时**追加一条到 `decisions.json`（不要覆盖历史，只 append）：
+
+| 技能 | 必须落盘的决策 |
+|------|--------------|
+| ppt-anchor | 交互模式（mode）、project-id、受众画像要点、目的类型、核心主张、成功标准、约束 |
+| ppt-weave | 逻辑结构选型、叙事模型、开场钩子类型、节奏方案 |
+| ppt-present | 各页 slotType 确认、图表类型选择、被用户采纳/拒绝的修改方向 |
+| ppt-product | 风格配方（StyleSpec recipe）、daring 值、密度级别、是否使用参照物 |
+| ppt-verify | 审查深度、用户逐条采纳/跳过的 fixInstruction（记录采纳了哪条、放弃了哪条及原因） |
+
+**推断类决策（`source: inferred`）必须显式标注**，新会话读到后知道"这是模型猜的，需要向用户确认"而非当成既定事实。
+
+### 7.4 读取时机（会话启动）
+
+每个 skill 在 Step 0（输入验证）阶段、做任何提问之前，**必须先读 `decisions.json`**：
+1. 已记录且 `source: user` 的决策 → 直接采用，不再提问
+2. 已记录但 `source: inferred` 的决策 → 向用户简短确认后采用（"上次我按XX推断选了Y，还合适吗？"），不要默默沿用
+3. 完全没记录的必要信息 → 才进入正常提问流程
+
+这样拆会话后，重复提问趋近于零，且"为什么"被保留在 `rationale` 里。
+
+---
+
+## 8. 契约检查（Contract Check）
+
+### 8.1 目的
+
+拆会话后，阶段之间只通过文件握手。若某一步产物不完整、字段非法、或协议版本错配，下游会话可能**静默误读**或**带着错误一路跑到底**。契约检查是一个 fail-fast 护栏：每一步启动前（或产物写出后）运行，把问题挡在源头。
+
+### 8.2 脚本
+
+位置：`tools/ppt-contract-check.js`（与 skills 同仓库，随技能分发）。
+
+```bash
+# 校验某个项目（自动定位 outputs/ppt/{project-id}）
+node tools/ppt-contract-check.js --project ppt-q3-review-20260722
+
+# 或校验整个 outputs/ppt 目录下的所有项目
+node tools/ppt-contract-check.js --scan outputs/ppt
+```
+
+检查项：
+- `project-id` 格式合规（`ppt-{关键词}-{YYYYMMDD}`）
+- `pipeline-state.json` 存在、`protocolVersion` 已戳、字段合法（mode ∈ {fast,collaborative}、stages 状态 ∈ {pending,in_progress,done}）
+- 各 `done` 阶段对应的产物文件确实存在（anchor→01-north-star.md、weave→02-storyboard.md、present→03-page-spec.json、product→index.html、verify→review-feedback.json）
+- 所有 `slotType` ∈ 9 种合法值
+- 各产物文件的 `meta.projectId` 与 `pipeline-state.json` 的 `projectId` 一致
+
+输出 `PASS` / `WARN` / `FAIL` 并带退出码（FAIL 时非 0），可直接接入 CI 或人工排查。
+
+### 8.3 LLM 自检清单（无脚本环境）
+
+若运行环境无法执行脚本，每个 skill 在 Step 0 按以下清单口算校验（任一项不通过则先补全/报错，不进入主流程）：
+1. `pipeline-state.json` 的 `projectId` 与上游产物 `meta.projectId` 一致？
+2. `protocolVersion` 已写入且 ≥ 本 skill 期望的最低版本？
+3. 本步依赖的上游文件存在且其 `slotType` 全部合法？
+4. 本步要写入的文件路径严格为 `outputs/ppt/{project-id}/...`？
+
+---
+
+## 9. 跨会话启动约定（Bootstrap）
+
+### 9.1 何时拆会话
+
+当用户希望"每阶段独立会话、阶段结束即结束、下一阶段新开会话"以节省 token 时，按本约定执行。单会话一次跑完五阶段（fast 模式）依然完全支持，不受影响。
+
+### 9.2 最小启动提示（每个新会话）
+
+新会话只需三样东西，**不需要重贴任何历史对话**：
+
+```
+运行 ppt-{skill}（版本 ≥ 本管线 protocolVersion 1.2）。
+project-id：{project-id}
+目标：{本步要做什么，一句话}
+请先读 ../ppt-pipeline-protocol.md、outputs/ppt/{project-id}/pipeline-state.json、
+outputs/ppt/{project-id}/decisions.json 与上游产物，按协议执行本步。
+已记录在 decisions.json 中的决策不要再问；仅在缺失或标记为 inferred 时向用户确认。
+```
+
+### 9.3 启动后铁律
+
+1. **先读三件套**：协议 + `pipeline-state.json` + `decisions.json`，再决定问什么。
+2. **不重议已定决策**：`decisions.json` 里 `source: user` 的条目是既定事实。
+3. **只在稳定 checkpoint 结束会话**：本步产物已落盘且通过契约检查（或自检清单）后再结束；绝不在讨论中途切断。
+4. **写下本步新决策**：结束前把本步产生的人类决策 append 进 `decisions.json`，并把 `pipeline-state.json` 中本阶段 `status` 置为 `done`。
+
+### 9.4 orchestrator / 人工驱动
+
+- **人工驱动**：用户只需复制 `project-id` + 选下一个 skill，即可新开会话。
+- **编排器驱动**：编排器读 `pipeline-state.json` 的 `stages` 决定下一步，并在每步之间调用契约检查；`⏸ GATE` 标记仍用于 `collaborative` 模式的停顿（见第 6 节）。
+
+---
+
+## 10. 使用说明
 
 ### 对于 Skill 开发者
 
 各 PPT skill 的 SKILL.md 应引用本协议：
 ```
-> 管线协议：`~/.workbuddy/skills/ppt-pipeline-protocol.md`
+> 管线协议：`../ppt-pipeline-protocol.md`（与本 skill 同处于 skills 根目录，即与 ppt-* 子技能同级）
+> 若按相对路径找不到，请在 skills 根目录中查找名为 `ppt-pipeline-protocol.md` 的文件。
 > 统一 project-id 约定、文件命名、slotType 映射、交接数据格式均见该文件。
 ```
 
@@ -350,11 +507,14 @@ ELSE (fast):
 
 在执行任何 PPT skill 时：
 1. **先读 `pipeline-state.json` 确定 `mode`**（见第 6 节交互模式协议）。若不存在，按"跳级进入"处理并新建 `fast` 状态文件
-2. 然后根据 `mode` 决定本阶段是否在产出后发 `⏸ GATE` 并 STOP（collaborative），还是直接放行（fast）
-3. 确定 `project-id`（从上游文件或 state 文件读取，或自行生成）
-4. 写入输出文件时使用约定路径 `outputs/ppt/{project-id}/`
-5. 内容类型 → slotType 严格按映射表转换，不确定的降级为 `argument`
-6. 产出的结构化数据需包含 `meta.projectId` 字段
+2. **读 `decisions.json`**（见第 7 节）：已记录且 `source: user` 的决策直接采用、绝不重问；`source: inferred` 的向用户简短确认；缺失的才进入正常提问
+3. 校验 `protocolVersion`（见第 8 节契约检查）：当前 skill 期望的最低协议版本应满足，否则提示用户升级技能
+4. 然后根据 `mode` 决定本阶段是否在产出后发 `⏸ GATE` 并 STOP（collaborative），还是直接放行（fast）
+5. 确定 `project-id`（从上游文件或 state 文件读取，或自行生成），并写入本步产物 `meta.projectId`
+6. 写入输出文件时使用约定路径 `outputs/ppt/{project-id}/`
+7. 内容类型 → slotType 严格按映射表转换（9 种合法值），不确定的降级为 `argument`
+8. 本步结束前，把产生的人类决策 append 进 `decisions.json`，并把 `pipeline-state.json` 中本阶段 `status` 置为 `done`
+9. （可选）运行 `tools/ppt-contract-check.js --project {project-id}` 做交接校验，FAIL 则先修复再结束会话
 
 ---
 
@@ -364,3 +524,4 @@ ELSE (fast):
 |------|------|------|
 | 1.0 | 2026-07-22 | 初始版本：project-id、文件命名、slotType 映射、数据协议、StyleSpec 持久化、verify→product 反馈结构 |
 | 1.1 | 2026-07-23 | 新增第 6 节「交互模式协议」：fast/collaborative 双模式、pipeline-state.json 状态机、⏸ GATE 闸门契约，修复"中间确认被编排器跳过"问题 |
+| 1.2 | 2026-07-26 | 跨会话拆分支持：新增第 7 节 `decisions.json` 决策持久化（防重复提问/丢"为什么"）、第 8 节契约检查（fail-fast 护栏）、第 9 节跨会话启动约定（Bootstrap）；slotType 规范统一为 9 种（补 statement/narrative）；pipeline-state.json 加 `protocolVersion`；协议引用改为相对路径 `../ppt-pipeline-protocol.md`，WorkBuddy 与 pi agent 副本一致 |

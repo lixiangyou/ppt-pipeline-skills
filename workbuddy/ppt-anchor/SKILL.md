@@ -1,7 +1,7 @@
 ---
 name: ppt-anchor
 description: "PPT目的锚定引导：通过四层漏斗模型（散点采集→三轴定位→审查反思→结晶输出），引导用户从混乱表达中提炼出清晰的PPT北极星卡片。在三轴定位后主动进行6维度审查（受众匹配度、逻辑一致性、论据强度、结构连贯性、盲区扫描、可行性），站在受众角度挑战已产出信息。本skill不生成PPT，而是产出一个可执行的'PPT北极星卡片'，作为后续PPT生成的精准输入（五阶段管线：anchor→weave→present→product→verify）。当用户想做PPT但目的不清晰、不知道该讲什么、或说'帮我想想PPT怎么做''PPT该讲什么'时激活。"
-version: 1.2.0
+version: 1.3.0
 display_name: "PPT目的锚定"
 visibility: "public"
 agent_created: true
@@ -17,8 +17,8 @@ PPT质量的80%由目的清晰度决定，而非制作技术。本skill在用户
 
 **产出物**：一张「PPT北极星卡片」，包含受众、关切、目的类型、行动召唤、核心主张、成功标准、约束条件，可直接作为PPT生成的输入。
 
-> 管线协议：`~/.workbuddy/skills/ppt-pipeline-protocol.md`
-> 统一的 project-id、文件命名、slotType 映射、交接数据格式均见该文件。
+> 管线协议：`../ppt-pipeline-protocol.md`（与 ppt-* 子技能同处 skills 根目录；若按相对路径找不到，请在 skills 根目录查找 `ppt-pipeline-protocol.md`）
+> 统一的 project-id、文件命名、slotType 映射、交接数据格式、跨会话决策持久化（decisions.json）、契约检查、Bootstrap 约定均见该文件。
 
 ## 三层漏斗模型概览
 
@@ -37,7 +37,7 @@ Layer 4: 结晶输出（一句话锚定）→ 输出可执行的PPT北极星卡�
 
 **0.1 检查是否已有管线状态**
 
-- 若工作目录下已存在 `outputs/ppt/*/pipeline-state.json` → 读取其中的 `mode`，跳到 Step 1（说明是跳级进入或被编排器复用，沿用已有模式）。
+- 若工作目录下已存在 `outputs/ppt/*/pipeline-state.json` → 读取其中的 `mode`，同时读取同目录的 `decisions.json`（见协议第 7 节）：已落盘且 `source: user` 的决策直接采用、不再重问；`source: inferred` 的向用户简短确认；然后跳到 Step 1（说明是跳级进入或被编排器复用，沿用已有模式）。
 - 若不存在 → 本 skill 是入口，需要**新建项目并选择模式**。
 
 **0.2 生成 project-id**（格式见管线协议 `ppt-{主题关键词}-{YYYYMMDD}`），随后确定模式：
@@ -47,11 +47,13 @@ Layer 4: 结晶输出（一句话锚定）→ 输出可执行的PPT北极星卡�
 > - 用户说"重要/给领导/对外的/帮我把关/我们一步步来/每步确认" → 直接定为 `collaborative`（逐段确认）
 > - 以上信号都没有 → **问一句**："这次想要「快速出稿（问几个关键点就一通到底）」还是「逐步确认（每阶段停下让你把关）」？"
 
-**0.3 写 `pipeline-state.json`**（路径 `outputs/ppt/{project-id}/pipeline-state.json`）：
+**0.3 写 `pipeline-state.json` + `decisions.json`**（路径 `outputs/ppt/{project-id}/`）：
 
 ```json
+// pipeline-state.json
 {
   "projectId": "ppt-xxx-20260723",
+  "protocolVersion": "1.2",
   "mode": "fast | collaborative",
   "createdAt": "2026-07-23T10:00:00+08:00",
   "stages": {
@@ -63,6 +65,22 @@ Layer 4: 结晶输出（一句话锚定）→ 输出可执行的PPT北极星卡�
   }
 }
 ```
+
+同时创建 `decisions.json`（跨会话决策持久化，见协议第 7 节），并把本步已确定的决策写入：
+
+```json
+// decisions.json
+{
+  "projectId": "ppt-xxx-20260723",
+  "protocolVersion": "1.2",
+  "createdAt": "2026-07-23T10:00:00+08:00",
+  "decisions": [
+    { "id": "D01", "stage": "anchor", "question": "交互模式（fast/collaborative）？", "answer": "<mode>", "rationale": "<推断依据>", "decidedAt": "2026-07-23T10:00:00+08:00", "source": "user" }
+  ]
+}
+```
+
+> 后续每个阶段产生的人类决策都要 **append** 进这份 `decisions.json`（不要覆盖历史），并在结束前把 `pipeline-state.json` 中本阶段 `status` 置为 `done`。这样拆会话后下游不会重复提问，且"为什么"被保留在 `rationale` 里。
 
 之后全管线（weave / present / product / verify）都读这个文件的 `mode` 决定要不要停顿。详见管线协议第 6 节。
 
@@ -399,6 +417,8 @@ R6 可行性 ✅ 通过
 
 用户确认后，生成最终产出物。将卡片内容写入 `outputs/ppt/{project-id}/01-north-star.md`（project-id 格式：`ppt-{主题关键词}-{YYYYMMDD}`），同时展示给用户：
 
+> 跨会话落盘：写入 `01-north-star.md` 的同时，把北极星卡片的关键决策 **append** 进同目录 `decisions.json`——受众画像要点（D02）、目的类型（D03）、核心主张（D04）、成功标准（D05）、约束（D06），`source` 均记 `user`（模型推断的项记 `inferred` 并提示用户确认）。后续阶段读这份文件即可，无需重问。
+
 ```
 🧭 PPT 北极星卡片
 ══════════════════════════════════════
@@ -453,6 +473,8 @@ R6 可行性 ✅ 通过
    ```
 
 ---
+
+> **跨会话交接提示**：anchor 结束后若采用"每阶段独立会话"的用法，请确认已 (1) 把本步所有人类决策 append 进 `decisions.json`，(2) 将 `pipeline-state.json` 中 `stages.anchor.status` 设为 `done`，(3)（可选）运行 `../tools/ppt-contract-check.js --project {project-id}` 确认无 FAIL。下一会话只需 `project-id` + 运行 `ppt-weave` 即可，无需重贴对话。详见协议第 9 节。
 
 ## 提问节奏与渐进确认规则
 

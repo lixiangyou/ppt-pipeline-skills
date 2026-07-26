@@ -1,6 +1,6 @@
 ---
 name: ppt-verify
-version: 1.0.0
+version: 1.1.0
 display_name: "PPT双视角审查验证"
 description: "PPT审查验证（VERIFY）——从第三视角审视已完成的PPT。创作者有三重认知盲区（知识的诅咒、确认偏误、IKEA效应），永远无法同时是创作者和接收者。本skill引入两个正交的外部视角——模拟受众（'我听懂了吗？我被说服了吗？'）和专家审查（'这样做对吗？有没有更好的方式？'）——对已完成的PPT进行结构化审查。受众视角定位问题（WHERE），专家视角提供解法（HOW）。输出Problem-Impact-Options格式的审查报告，用户只需逐条决定采纳/调整/跳过。支持从快速扫审到深度审查三种粒度，支持修改后的第二轮聚焦审查。当用户说'帮我看看这个PPT''审查PPT''检查PPT''PPT有什么问题''模拟受众看这个PPT''PPT专家审查'时触发。"
 agent_created: true
@@ -22,8 +22,8 @@ ppt-verify  →  双视角审查（你在这里：模拟受众 + 专家审查）
               ppt-product（按 fixInstruction 精准修正）
 ```
 
-> 管线协议：`~/.workbuddy/skills/ppt-pipeline-protocol.md`
-> 统一的 project-id、文件命名、slotType 映射、交接数据格式均见该文件。
+> 管线协议：`../ppt-pipeline-protocol.md`（与 ppt-* 子技能同处 skills 根目录；若按相对路径找不到，请在 skills 根目录查找 `ppt-pipeline-protocol.md`）
+> 统一的 project-id、文件命名、slotType 映射（9 种合法值）、交接数据格式、跨会话决策持久化（decisions.json）、契约检查、Bootstrap 约定均见该文件。
 
 你**是质量守门员**。前面的 pipeline 完成了"制作"，你完成"检验"。你不创作、不修改、只诊断。
 
@@ -96,7 +96,7 @@ ppt-verify  →  双视角审查（你在这里：模拟受众 + 专家审查）
 
 ### Step 1: 准备 —— 接收输入 + 构建受众人格 + 确认审查深度
 
-**先读交互模式**（见管线协议第 6 节）：读取 `outputs/ppt/{project-id}/pipeline-state.json` 的 `mode`。若文件不存在（跳级进入），新建 `fast` 状态文件。
+**先读交互模式与历史决策**（见协议第 6、7 节）：读取 `outputs/ppt/{project-id}/pipeline-state.json` 的 `mode`；同时读取同目录 `decisions.json`，已落盘且 `source: user` 的决策（如模式、受众、核心主张、各页 slotType、风格配方）直接采用、不再重问，`source: inferred` 的向用户简短确认。若文件不存在（跳级进入），新建 `fast` 状态文件与 `decisions.json`（含 `protocolVersion: "1.2"`）。
 
 **1.1 接收输入数据**
 
@@ -295,6 +295,10 @@ ppt-verify  →  双视角审查（你在这里：模拟受众 + 专家审查）
 **这个 JSON 的作用**：用户采纳审查建议后，如果选择"你帮我改"，ppt-product 可以直接读取此 JSON 中的 fixInstruction，精准执行修改——无需用户再口头描述"把第五页的图表网格线去掉"。
 
 ---
+
+---
+
+> **跨会话落盘**：审查深度、以及用户逐条「采纳 / 跳过」的 fixInstruction，都 **append** 进 `decisions.json`（采纳记 `source: user`，跳过的记下原因）。这样若拆会话回到 `ppt-product` 执行修改，无需用户重述「改第几页、改什么」。会话结束前（fast 模式）确认 `pipeline-state.json` 中 `stages.verify.status = "done"`，并（可选）运行 `../tools/ppt-contract-check.js --project {project-id}` 确认无 FAIL（重点检查 review-feedback.json 存在、fixInstruction 的 slotType/页码合法）。详见协议第 9 节。
 
 ## 迭代机制
 

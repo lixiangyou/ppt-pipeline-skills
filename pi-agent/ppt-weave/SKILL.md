@@ -1,6 +1,6 @@
 ---
 name: ppt-weave
-version: 1.1.0
+version: 1.2.0
 description: "PPT编织（WEAVE）——把信息变成一个故事。在PPT目的和受众已明确的前提下，完成逻辑结构设计（金字塔+MECE+逻辑链）、叙事结构设计（SCQA/故事弧+开场钩子+节奏）、页面级分镜脚本（一页一观点+行动标题+内容类型→slotType标注+逻辑流）。产出可直接驱动下游的结构化分镜文档。与ppt-anchor→ppt-present→ppt-product→ppt-verify形成五阶段流水线。当用户说'帮我设计PPT逻辑结构''梳理PPT叙事结构''做PPT分镜''PPT内容怎么组织''编织PPT内容''PPT大纲设计'时触发。"
 agent_created: true
 ---
@@ -21,8 +21,8 @@ Phase 4: ppt-product (视觉)  → HTML 幻灯片
 Phase 5: ppt-verify  (审查)  → 双视角审查报告
 ```
 
-> 管线协议：`~/.pi/agent/skills/ppt-pipeline-protocol.md`
-> 统一的 project-id 约定、文件命名、slotType 映射、交接数据格式均见该文件。
+> 管线协议：`../ppt-pipeline-protocol.md`（与 ppt-* 子技能同处 skills 根目录；若按相对路径找不到，请在 skills 根目录查找 `ppt-pipeline-protocol.md`）
+> 统一的 project-id 约定、文件命名、slotType 映射（9 种合法值）、交接数据格式、跨会话决策持久化（decisions.json）、契约检查、Bootstrap 约定均见该文件。
 
 WEAVE不生成PPT页面，而是产出一份结构化的分镜脚本文档，作为后续生成的精准输入。
 
@@ -41,11 +41,11 @@ Step 3: 页面级脚本（分镜） → 确定每页放什么
 
 ### Step 0: 输入验证与信息补全
 
-**先读交互模式**（见管线协议第 6 节）：
+**先读交互模式与历史决策**（见协议第 6、7 节）：
 
 1. 检查工作目录下是否存在 `outputs/ppt/*/pipeline-state.json`
-2. 若存在 → 读取 `mode`（`fast` / `collaborative`），全阶段据此决定是否停顿
-3. 若**不存在**（跳级进入，未走 anchor）→ 新建一个 `fast` 状态的 `pipeline-state.json`（跳级通常意味着用户想快进），并生成 project-id
+2. 若存在 → 读取 `mode`（`fast` / `collaborative`），全阶段据此决定是否停顿；同时读取同目录 `decisions.json`，已落盘且 `source: user` 的决策（如模式、受众、核心主张）直接采用、不再重问，`source: inferred` 的向用户简短确认
+3. 若**不存在**（跳级进入，未走 anchor）→ 新建一个 `fast` 状态的 `pipeline-state.json`（跳级通常意味着用户想快进），并生成 project-id；同时新建 `decisions.json`（含 `protocolVersion: "1.2"`），把本步确认/推断的信息逐步 append 进去
 
 **检查是否存在前置输入**：
 
@@ -218,8 +218,10 @@ S: ____________ → C: ____________ → Q: ____________ → A: ____________
 | 对比 | `comparison` |
 | 流程/时间线 | `flow` |
 | 收尾/行动 | `closing` |
+| 论点陈述/金句 | `statement` |
+| 叙事/案例故事 | `narrative` |
 
-不确定时默认降级为 `argument`。
+合法 slotType 共 9 种：`cover` / `chapter` / `argument` / `data` / `comparison` / `flow` / `closing` / `statement` / `narrative`。不确定时默认降级为 `argument`。
 
 **3.2 行动标题原则**
 
@@ -279,6 +281,10 @@ S: ____________ → C: ____________ → Q: ____________ → A: ____________
 **质量评分**：按评分卡打分，4.5分以上可直接进入生成阶段；3.5-4.4分小幅迭代；2.5-3.4分需结构性调整；2.0以下建议重新设计。
 
 **迭代**：如果不通过，根据 `references/quality-checklist.md` 中的"迭代决策树"确定修复方向，回到对应步骤修改后重新质检。
+
+---
+
+> **跨会话落盘**：确认逻辑结构（D-结构）、叙事模型/钩子/节奏（D-叙事）后，把对应决策 **append** 进 `decisions.json`（`source` 记 `user` 或 `inferred`）。会话结束前确认 `pipeline-state.json` 中 `stages.weave.status = "done"`，并（可选）运行 `../tools/ppt-contract-check.js --project {project-id}` 确认无 FAIL。拆会话时下一会话仅需 `project-id` + 运行 `ppt-present`。详见协议第 9 节。
 
 ## 阶段闸门与交付（GATE）
 
