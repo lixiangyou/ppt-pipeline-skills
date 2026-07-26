@@ -1,0 +1,390 @@
+/* ============================================================
+   PPT Product — CSS Design System
+   ============================================================
+   本文件定义所有 CSS 自定义属性和硬约束规则。
+   渲染每个 slide 时，必须注入此文件。
+   StyleSpec JSON → CSS 变量 → 全局生效。
+
+   硬约束（HARD CONSTRAINTS）：
+   标注 [HARD] 的规则写入 CSS，LLM 生成内容时不可违反。
+   引擎保证风格一致性，不靠 LLM 自觉。
+   ============================================================ */
+
+/* ---------- [HARD] 全局 Reset ---------- */
+*,
+*::before,
+*::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+/* ---------- CSS 变量：由 StyleSpec JSON 注入 ---------- */
+:root {
+  /* === 字体 === */
+  /* Noto Sans SC / Source Han Sans SC 优先：跨平台开源字体，渲染一致 */
+  /* PingFang SC 仅 macOS 可用，Ardot 渲染器下不可用，降为回退 */
+  --font-heading: 'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-body: 'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'SF Mono', 'Menlo', 'Consolas', monospace;
+
+  /* === 色板（语义化命名）=== */
+  /* accent = 问题/警示/行动色 | secondary = 方案/正面/成长色 */
+  --color-primary: #1A1A2E;
+  --color-secondary: #16213E;    /* 正面/方案/成长语义色（非 primary 的深色变体）*/
+  --color-accent: #E94560;       /* 问题/警示/行动语义色 */
+  --color-background: #FFFFFF;
+  --color-text: #2D3436;
+  --color-text-light: #6B6D80;   /* 次要正文 — 介于 text 和 muted 之间（副标题、说明文字）*/
+  --color-muted: #B2BEC3;        /* 脚注、来源、页码 */
+  --color-border: #D4D1C4;       /* 分隔线 — 独立语义色 */
+
+  /* accent 色的 RGB 分量，供 rgba() 使用（如 .slide-takeaway 背景色）*/
+  --accent-r: 233;
+  --accent-g: 69;
+  --accent-b: 96;
+
+  /* === [HARD] 强调色使用限制 === */
+  /* accent（问题/警示/行动）和 secondary（方案/正面/成长）各每页 ≤ 1 处。由断言校验强制执行。 */
+  --accent-usage-limit: 1;
+  --secondary-usage-limit: 1;
+
+  /* === Modular Scale === */
+  /* 中文优化：ratio=1.2（层级间跨度更小，中文多级标题不突兀），baseRem=1.125（整体字号上移一档）*/
+  --scale-ratio: 1.2;
+  --size-base: 1.125rem;
+
+  /* 字号梯队（由 scale-ratio 和 size-base 派生，以 16px 基准计算）*/
+  --size-xs: 0.875rem;    /* 14px — 脚注、来源、页码（中文可读性底线）*/
+  --size-sm: 1rem;        /* 16px — 图表标签、轴标注 */
+  --size-md: 1.125rem;    /* 18px — 正文 */
+  --size-lg: 1.375rem;    /* 22px — 支撑要点 */
+  --size-xl: 1.5625rem;   /* 25px — 子标题 */
+  --size-2xl: 1.953rem;   /* 31px — 页面标题 */
+  --size-3xl: 2.441rem;   /* 39px — 封面大标题 */
+  --size-4xl: 3.052rem;   /* 49px — 封面超大标题（仅 daring ≥ 0.7）*/
+
+  /* === [HARD] 字号地板与天花板 === */
+  --font-min-size: 14px;          /* 任何文本不可小于此值（中文可读性底线）*/
+  --font-max-h1-size: 64px;       /* 标题不可超过此值 */
+  --font-min-h1-size: 28px;       /* 内容页标题不可小于此值 */
+
+  /* === 间距系统 === */
+  --spacing-unit: 8px;
+  --spacing-xs: 4px;
+  --spacing-sm: 8px;
+  --spacing-md: 16px;
+  --spacing-lg: 24px;
+  --spacing-xl: 48px;
+  --spacing-2xl: 64px;
+
+  /* === 页面尺寸 === */
+  --page-width: 1440px;
+  --page-height: 810px;
+  --page-padding: 80px;  /* ~5.5% */
+
+  /* === [HARD] 留白阈值 === */
+  --min-white-space-ratio: 0.25;  /* 页面至少 25% 留白 */
+
+  /* === 形状 === */
+  --border-radius: 4px;
+  --shadow: none;
+
+  /* === [HARD] 排版硬约束 === */
+  --max-line-width: 65ch;         /* 正文单行最大字符数（中文约 32 字）*/
+  --max-content-width: 880px;     /* 内容区域最大宽度 */
+  --min-paragraph-line-height: 1.6;
+  --min-title-line-height: 1.2;
+
+  /* === 过渡 === */
+  --transition-fast: 150ms ease;
+  --transition-normal: 300ms ease;
+}
+
+/* ---------- [HARD] 全局排版约束 ---------- */
+html, body {
+  width: var(--page-width);
+  height: var(--page-height);
+  overflow: hidden;
+  font-family: var(--font-body);
+  font-size: var(--size-md);
+  line-height: 1.6;
+  color: var(--color-text);
+  background: var(--color-background);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* [HARD] 标题 Hierarchy */
+h1 {
+  font-family: var(--font-heading);
+  font-size: var(--size-2xl);
+  font-weight: 700;
+  line-height: var(--min-title-line-height);
+  color: var(--color-primary);
+  max-width: var(--max-content-width);
+}
+
+h2 {
+  font-family: var(--font-heading);
+  font-size: var(--size-xl);
+  font-weight: 600;
+  line-height: var(--min-title-line-height);
+  color: var(--color-secondary);
+}
+
+h3 {
+  font-family: var(--font-heading);
+  font-size: var(--size-lg);
+  font-weight: 600;
+  line-height: var(--min-title-line-height);
+  color: var(--color-text);
+}
+
+/* [HARD] 正文约束 */
+p, li {
+  max-width: var(--max-line-width);
+  line-height: var(--min-paragraph-line-height);
+  font-size: var(--size-md);
+}
+
+/* [HARD] 小字约束 */
+.meta, .source, .page-number, .footnote {
+  font-size: var(--size-xs);
+  color: var(--color-muted);
+}
+
+/* [HARD] 强调色约束 — accent 只允许用于 .accent-highlight，secondary 只允许用于 .secondary-highlight */
+.accent-highlight {
+  color: var(--color-accent);
+}
+
+.secondary-highlight {
+  color: var(--color-secondary);
+}
+
+/* [HARD] 确保 accent/secondary 不被滥用：非 .accent-highlight/.secondary-highlight 元素禁止使用对应语义色
+   该规则由断言校验强制执行，此处是声明。 */
+
+/* ---------- [HARD] 结论块（页面核心观点）---------- */
+/* 结论是说服型 PPT 的 punchline，应为页面第二视觉焦点（仅次于标题）*/
+/* 大字 + 粗体 + 珊瑚左边框 + 淡暖底 = 独立于标题和正文的第三视觉层 */
+.slide-takeaway {
+  margin-top: var(--spacing-lg);
+  padding: var(--spacing-md) var(--spacing-lg);
+  font-size: var(--size-lg);
+  font-weight: 600;
+  color: var(--color-primary);
+  line-height: 1.5;
+  background: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.06);
+  border-left: 4px solid var(--color-accent);
+  border-radius: 0 var(--border-radius) var(--border-radius) 0;
+}
+.slide-takeaway strong {
+  color: var(--color-accent);
+}
+
+/* ---------- [HARD] 网格对齐 ---------- */
+/* 所有块级元素间距必须是 spacing-unit 的整数倍 */
+
+.slide-container {
+  width: var(--page-width);
+  height: var(--page-height);
+  padding: var(--page-padding);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+
+/* ---------- [HARD] 图表默认样式覆盖 ---------- */
+/* LLM 生成的图表默认带网格线、图例、坐标轴全开。这里写死覆盖。 */
+
+.chart-container {
+  position: relative;
+}
+
+/* [HARD] 图表网格线：全部隐藏 */
+.chart-container .grid line,
+.chart-container .grid path,
+.chart-container .domain {
+  stroke: none !important;
+}
+
+/* [HARD] 图表标注：直接标注数据点，不用图例 */
+.chart-container .legend {
+  display: none !important;
+}
+
+/* [HARD] 图注 = 结论，必须显示 */
+.chart-insight {
+  font-size: var(--size-lg);
+  font-weight: 600;
+  color: var(--color-primary);
+  margin-top: var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-left: 3px solid var(--color-accent);
+}
+
+/* [HARD] 图表轴标签 */
+.chart-container .axis-label {
+  font-size: var(--size-sm);
+  fill: var(--color-muted);
+  font-family: var(--font-body);
+}
+
+/* [HARD] 数据标签 */
+.chart-container .data-label {
+  font-size: var(--size-sm);
+  font-weight: 600;
+  fill: var(--color-text);
+  font-family: var(--font-body);
+}
+
+/* [HARD] 高亮数据标签 */
+.chart-container .data-label.highlight {
+  fill: var(--color-accent);
+  font-weight: 700;
+  font-size: var(--size-md);
+}
+
+/* ---------- [HARD] 布局网格 ---------- */
+.content-grid {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: var(--spacing-lg);
+  flex: 1;
+}
+
+.content-grid.col-span-4  { grid-column: span 4; }
+.content-grid.col-span-6  { grid-column: span 6; }
+.content-grid.col-span-8  { grid-column: span 8; }
+.content-grid.col-span-12 { grid-column: span 12; }
+
+/* ---------- 版式辅助类 ---------- */
+.flex-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.flex-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.text-center { text-align: center; }
+.text-right  { text-align: right; }
+
+/* ---------- [HARD] 间距纪律：相邻块 margin-bottom 必须为 spacing-unit 整数倍 ---------- */
+.section-spacing {
+  margin-bottom: var(--spacing-xl);
+}
+
+.block-spacing {
+  margin-bottom: var(--spacing-lg);
+}
+
+.item-spacing {
+  margin-bottom: var(--spacing-md);
+}
+
+/* ---------- 逐条揭示动画 ---------- */
+.reveal-item {
+  opacity: 0;
+  transform: translateY(12px);
+  transition: opacity var(--transition-normal), transform var(--transition-normal);
+}
+
+.reveal-item.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.reveal-item:nth-child(1) { transition-delay: 0ms; }
+.reveal-item:nth-child(2) { transition-delay: 150ms; }
+.reveal-item:nth-child(3) { transition-delay: 300ms; }
+.reveal-item:nth-child(4) { transition-delay: 450ms; }
+.reveal-item:nth-child(5) { transition-delay: 600ms; }
+
+/* ---------- 进度指示器 ---------- */
+.progress-bar {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background: var(--color-accent);
+  transition: width var(--transition-normal);
+}
+
+/* ---------- [HARD] 打印样式（PDF 导出）---------- */
+@media print {
+  /* 重置页面通用 */
+  @page {
+    margin: 0;
+    size: 1440px 810px landscape;
+  }
+
+  html, body {
+    width: 1440px;
+    height: 810px;
+    overflow: visible;
+  }
+
+  .slide-container {
+    page-break-after: always;
+    width: 1440px;
+    height: 810px;
+    padding: var(--page-padding);
+    overflow: hidden;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .slide-container:last-child {
+    page-break-after: avoid;
+  }
+
+  /* 隐藏非内容元素 */
+  #export-toolbar,
+  #slide-nav,
+  .slide-controls,
+  nav, .nav,
+  .progress-bar {
+    display: none !important;
+  }
+
+  /* 确保背景色和渐变色打印 */
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* 文字保证可读 */
+  body {
+    color: #000;
+    background: #fff;
+  }
+
+  /* 强调色保留 */
+  .accent-highlight {
+    color: var(--color-accent) !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* 图表 SVG 保留颜色 */
+  svg {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+
+/* ---------- 高对比度模式（daring ≤ 0.3 时禁用某些效果）---------- */
+.safe-mode .accent-highlight {
+  /* 安全模式下 accent 仍可用但仅限一处 */
+}
+
+.safe-mode .reveal-item {
+  /* 安全模式保留逐条揭示（不影响专业性）*/
+}
